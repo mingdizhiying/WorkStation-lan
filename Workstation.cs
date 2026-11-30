@@ -2,7 +2,6 @@ using System;
 using System.Drawing;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using System.Xml.Linq;
 
@@ -21,6 +20,13 @@ internal sealed class TaskStore
 
     internal bool WidgetVisible { get { return (bool?)data.Attribute("widget") ?? false; } }
     internal bool WidgetLocked { get { return (bool?)data.Attribute("locked") ?? false; } }
+    internal string PluginDirectory { get { return (string)data.Attribute("plugins") ?? ""; } }
+    internal void SetPluginDirectory(string directory)
+    {
+        string full = Path.GetFullPath(directory);
+        if (!Directory.Exists(full)) throw new DirectoryNotFoundException("插件文件夹不存在。");
+        Save(next => next.SetAttributeValue("plugins", full));
+    }
     internal Point? WidgetLocation
     {
         get
@@ -30,6 +36,23 @@ internal sealed class TaskStore
         }
     }
     internal XElement[] Tasks { get { return data.Elements("task").Select(task => new XElement(task)).ToArray(); } }
+
+    internal WheelAction GetAction(int slot)
+    {
+        XElement action = data.Elements("wheelAction").FirstOrDefault(item => (int?)item.Attribute("slot") == slot);
+        return action == null ? null : new WheelAction((string)action.Attribute("name"), (string)action.Attribute("kind"), action.Value);
+    }
+
+    internal void SetAction(int slot, WheelAction action)
+    {
+        Save(next =>
+        {
+            next.Elements("wheelAction").Where(item => (int?)item.Attribute("slot") == slot).Remove();
+            if (action != null)
+                next.Add(new XElement("wheelAction", new XAttribute("slot", slot),
+                    new XAttribute("name", action.Name), new XAttribute("kind", action.Kind), action.Target));
+        });
+    }
 
     internal void SetWidget(bool visible) { Save(next => next.SetAttributeValue("widget", visible)); }
     internal void SetLocked(bool locked) { Save(next => next.SetAttributeValue("locked", locked)); }
@@ -122,6 +145,8 @@ internal sealed class Workstation : IDisposable
 
     internal void ToggleWidget() { SetWidget(!store.WidgetVisible); }
 
+    internal WheelAction GetAction(int slot) { return store.GetAction(slot); }
+
     private void OpenTask(XElement task)
     {
         OpenHome();
@@ -178,8 +203,12 @@ internal sealed class HomePage : Form
     private readonly TaskPanel tasks;
     private readonly Panel settings = new Panel { Dock = DockStyle.Fill, Padding = new Padding(24), Visible = false };
     private readonly CheckBox visibility;
+    private readonly CheckBox autoStart = new CheckBox { Text = "登录 Windows 时自动启动", Dock = DockStyle.Top, Height = 42 };
+    private readonly TextBox pluginDirectory = new TextBox { Dock = DockStyle.Fill, ReadOnly = true };
     private readonly Button homeButton;
     private readonly Button settingsButton;
+    private readonly Button wheelButton;
+    private readonly WheelBindingsPage bindings;
     private readonly Button widgetButton;
     private readonly Button lockButton;
     private readonly FlowLayoutPanel tools;
@@ -190,7 +219,7 @@ internal sealed class HomePage : Form
     internal HomePage(TaskStore store, Action<bool> setWidget)
     {
         this.store = store;
-        Text = "工作站";
+        Text = "工作站 " + ReleaseInfo.Version;
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(840, 530);
         MinimumSize = new Size(580, 360);
@@ -201,11 +230,14 @@ internal sealed class HomePage : Form
             BackColor = Color.FromArgb(25, 40, 59), FlowDirection = FlowDirection.TopDown, WrapContents = false };
         sidebar.Controls.Add(new Label { Text = "工作站", Width = 118, Height = 54, ForeColor = Color.White,
             TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(8, 0, 0, 0) });
-        homeButton = NavButton("主页", delegate { Navigate(false); });
-        settingsButton = NavButton("设置", delegate { Navigate(true); });
+        homeButton = NavButton("主页", delegate { Navigate(0); });
+        wheelButton = NavButton("轮盘", delegate { Navigate(1); });
+        settingsButton = NavButton("设置", delegate { Navigate(2); });
         sidebar.Controls.Add(homeButton);
+        sidebar.Controls.Add(wheelButton);
         sidebar.Controls.Add(settingsButton);
-        tasks = new TaskPanel(store, false, OpenTask);
+        tasks = new TaskPanel(store, OpenTask);
+        bindings = new WheelBindingsPage(store);
         tools = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 48, Padding = new Padding(20, 10, 0, 0) };
         widgetButton = new Button { AutoSize = true, Height = 30 };
         lockButton = new Button { AutoSize = true, Height = 30 };
@@ -223,17 +255,50 @@ internal sealed class HomePage : Form
                 RefreshSettings();
             }
         };
+        settings.AutoScroll = true;
+        var plugins = new Panel { Dock = DockStyle.Top, Height = 38 };
+        var choosePlugins = new Button { Text = "选择文件夹", Dock = DockStyle.Right, Width = 110 };
+        plugins.Controls.Add(pluginDirectory);
+        plugins.Controls.Add(choosePlugins);
+        choosePlugins.Click += delegate
+        {
+            using (var dialog = new FolderBrowserDialog { Description = "选择放置插件的文件夹", SelectedPath = store.PluginDirectory })
+                if (dialog.ShowDialog(this) == DialogResult.OK)
+                    TaskPanel.TryWrite(delegate { store.SetPluginDirectory(dialog.SelectedPath); });
+        };
+        autoStart.CheckedChanged += delegate
+        {
+            if (refreshing) return;
+            try { StartupSettings.SetEnabled(autoStart.Checked); }
+            catch (Exception ex)
+        {
+            if (!(ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException)) throw;
+                MessageBox.Show(this, ex.Message, "无法修改开机自启动", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            RefreshSettings();
+        };
+        var updates = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 76, FlowDirection = FlowDirection.TopDown };
+        var checkUpdate = new Button { Text = "检查更新", AutoSize = true };
+        checkUpdate.Click += delegate { ClientUpdates.Check(this, checkUpdate); };
+        updates.Controls.Add(new Label { Text = "当前版本 " + ReleaseInfo.Version + " · 私有仓库更新需登录 GitHub CLI",
+            AutoSize = true });
+        updates.Controls.Add(checkUpdate);
+        settings.Controls.Add(updates);
+        settings.Controls.Add(plugins);
+        settings.Controls.Add(new Label { Text = "插件文件夹（支持独立 .exe 插件）", Dock = DockStyle.Top, Height = 32 });
+        settings.Controls.Add(autoStart);
         settings.Controls.Add(visibility);
         settings.Controls.Add(new Label { Text = "设置", Dock = DockStyle.Top, Height = 45,
             Font = new Font(Font.FontFamily, 17, FontStyle.Bold), ForeColor = TaskPanel.Ink });
         content.Controls.Add(settings);
+        content.Controls.Add(bindings);
         content.Controls.Add(tasks);
         content.Controls.Add(tools);
         Controls.Add(content);
         Controls.Add(sidebar);
         store.Changed += RefreshSettings;
         RefreshSettings();
-        Navigate(false);
+        Navigate(0);
     }
 
     private static Button NavButton(string text, EventHandler click)
@@ -245,32 +310,41 @@ internal sealed class HomePage : Form
         return button;
     }
 
-    private void Navigate(bool showSettings)
+    private void Navigate(int page)
     {
         CloseDetail();
-        tasks.Visible = !showSettings;
-        tools.Visible = !showSettings;
-        settings.Visible = showSettings;
+        tasks.Visible = tools.Visible = page == 0;
+        bindings.Visible = page == 1;
+        if (page == 1) bindings.ShowWheel();
+        settings.Visible = page == 2;
         Color selected = Color.FromArgb(50, 73, 103);
-        homeButton.BackColor = showSettings ? Color.Transparent : selected;
-        settingsButton.BackColor = showSettings ? selected : Color.Transparent;
+        homeButton.BackColor = page == 0 ? selected : Color.Transparent;
+        wheelButton.BackColor = page == 1 ? selected : Color.Transparent;
+        settingsButton.BackColor = page == 2 ? selected : Color.Transparent;
     }
 
     private void RefreshSettings()
     {
         refreshing = true;
         visibility.Checked = store.WidgetVisible;
+        pluginDirectory.Text = store.PluginDirectory;
+        try { autoStart.Checked = StartupSettings.Enabled; autoStart.Enabled = true; }
+        catch (Exception ex)
+        {
+            if (!(ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException)) throw;
+            autoStart.Enabled = false;
+        }
         widgetButton.Text = store.WidgetVisible ? "隐藏桌面待办" : "显示桌面待办";
         lockButton.Text = store.WidgetLocked ? "解锁桌面位置" : "锁定桌面位置";
         lockButton.Enabled = store.WidgetVisible;
         refreshing = false;
         if (detailId != null && !store.Tasks.Any(task => (string)task.Attribute("id") == detailId))
-            Navigate(false);
+            Navigate(0);
     }
 
     internal void OpenTask(XElement task)
     {
-        Navigate(false);
+        Navigate(0);
         string id = task == null ? null : (string)task.Attribute("id");
         detailId = id;
         detail = new Panel { Dock = DockStyle.Fill, Padding = new Padding(24), AutoScroll = true };
@@ -306,10 +380,10 @@ internal sealed class HomePage : Form
                 DateTime? deadline = due.Checked ? due.Value : (DateTime?)null;
                 if (id == null) store.Add(title.Text.Trim(), (string)priority.SelectedItem, deadline, notes.Text);
                 else store.Edit(id, title.Text.Trim(), (string)priority.SelectedItem, deadline, notes.Text);
-                Navigate(false);
+                Navigate(0);
             });
         };
-        back.Click += delegate { Navigate(false); };
+        back.Click += delegate { Navigate(0); };
         detail.Controls.Add(buttons);
         detail.Controls.Add(form);
         detail.Controls.Add(new Label { Text = task == null ? "新建待办" : "编辑待办", Dock = DockStyle.Top, Height = 44,
@@ -345,77 +419,6 @@ internal sealed class HomePage : Form
     }
 }
 
-internal sealed class DesktopTasks : Form
-{
-    private readonly TaskStore store;
-
-    internal DesktopTasks(TaskStore store, Action<XElement> openTask)
-    {
-        this.store = store;
-        Font = new Font("Microsoft YaHei UI", 9);
-        AutoScaleMode = AutoScaleMode.Dpi;
-        FormBorderStyle = FormBorderStyle.SizableToolWindow;
-        ShowInTaskbar = false;
-        StartPosition = FormStartPosition.Manual;
-        ClientSize = new Size(360, 340);
-        MinimumSize = new Size(310, 230);
-        Rectangle area = Screen.PrimaryScreen.WorkingArea;
-        Point? saved = store.WidgetLocation;
-        Location = saved.HasValue && Screen.AllScreens.Any(screen =>
-            screen.WorkingArea.IntersectsWith(new Rectangle(saved.Value, new Size(80, 24))))
-            ? saved.Value : new Point(Math.Max(area.Left, area.Right - Width - 20), area.Top + 20);
-        Controls.Add(new TaskPanel(store, true, openTask));
-        store.Changed += RefreshLock;
-        RefreshLock();
-    }
-
-    private void RefreshLock() { Text = store.WidgetLocked ? "桌面待办（已锁定）" : "桌面待办（可拖动）"; }
-
-    protected override void WndProc(ref Message m)
-    {
-        if (store != null && store.WidgetLocked && m.Msg == 0x0112)
-        {
-            long command = m.WParam.ToInt64() & 0xfff0;
-            if (command == 0xf010 || command == 0xf000 || command == 0xf030) return;
-        }
-        base.WndProc(ref m);
-    }
-
-    protected override void OnResizeEnd(EventArgs e)
-    {
-        base.OnResizeEnd(e);
-        if (!store.WidgetLocked) TaskPanel.TryWrite(delegate { store.SetLocation(Location); });
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing) store.Changed -= RefreshLock;
-        base.Dispose(disposing);
-    }
-
-    protected override bool ShowWithoutActivation { get { return true; } }
-
-    protected override void OnVisibleChanged(EventArgs e)
-    {
-        base.OnVisibleChanged(e);
-        if (Visible) MoveBehindApps();
-    }
-
-    protected override void OnDeactivate(EventArgs e)
-    {
-        base.OnDeactivate(e);
-        if (Visible) MoveBehindApps();
-    }
-
-    private void MoveBehindApps()
-    {
-        SetWindowPos(Handle, new IntPtr(1), 0, 0, 0, 0, 0x0013);
-    }
-
-    [DllImport("user32.dll")]
-    private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
-}
-
 internal sealed class TaskPanel : Panel
 {
     internal static readonly Color Paper = Color.FromArgb(245, 248, 252);
@@ -428,14 +431,14 @@ internal sealed class TaskPanel : Panel
     private readonly Button edit;
     private readonly Button delete;
     private readonly Button save;
-    internal TaskPanel(TaskStore store, bool compact, Action<XElement> openTask)
+    internal TaskPanel(TaskStore store, Action<XElement> openTask)
     {
         this.store = store;
         Dock = DockStyle.Fill;
         BackColor = Paper;
-        Padding = new Padding(compact ? 12 : 24);
-        var header = new Label { Text = compact ? "待办" : "待办事项", Dock = DockStyle.Top, Height = 38,
-            Font = new Font("Microsoft YaHei UI", compact ? 14 : 19, FontStyle.Bold), ForeColor = Ink };
+        Padding = new Padding(24);
+        var header = new Label { Text = "待办事项", Dock = DockStyle.Top, Height = 38,
+            Font = new Font("Microsoft YaHei UI", 19, FontStyle.Bold), ForeColor = Ink };
         var composer = new Panel { Dock = DockStyle.Top, Height = 38, Padding = new Padding(0, 4, 0, 5) };
         save = ActionButton("添加", delegate { SaveInput(); });
         save.Dock = DockStyle.Right;
@@ -453,21 +456,21 @@ internal sealed class TaskPanel : Panel
         edit = ActionButton("编辑", delegate { WithSelection(openTask); });
         delete = ActionButton("删除", delegate { DeleteSelected(); });
         actions.Controls.AddRange(new Control[] { toggle, edit, delete });
-        list.ItemHeight = compact ? 30 : 40;
+        list.ItemHeight = 59;
         list.AccessibleName = "待办列表";
         list.DrawItem += DrawTask;
         list.SelectedIndexChanged += delegate { RefreshActions(); };
-        if (compact)
-            list.MouseClick += delegate(object sender, MouseEventArgs e)
-            {
-                int index = list.IndexFromPoint(e.Location);
-                if (!store.WidgetLocked && e.Button == MouseButtons.Left && index >= 0)
-                    openTask((XElement)list.Items[index]);
-            };
-        else list.DoubleClick += delegate { WithSelection(openTask); };
+        list.MouseDown += delegate(object sender, MouseEventArgs e)
+        {
+            int index = list.IndexFromPoint(e.Location);
+            if (e.Button != MouseButtons.Left || index < 0 || e.X < 9 || e.X > 33) return;
+            string id = Id((XElement)list.Items[index]);
+            BeginInvoke((MethodInvoker)delegate { TryWrite(delegate { store.Toggle(id); }); });
+        };
+        list.DoubleClick += delegate { if (list.PointToClient(Cursor.Position).X > 33) WithSelection(openTask); };
         list.KeyDown += delegate(object sender, KeyEventArgs e)
         {
-            if (!compact && e.KeyCode == Keys.Space)
+            if (e.KeyCode == Keys.Space)
             {
                 e.SuppressKeyPress = true;
                 WithSelection(task => store.Toggle(Id(task)));
@@ -478,7 +481,6 @@ internal sealed class TaskPanel : Panel
         Controls.Add(composer);
         Controls.Add(progress);
         Controls.Add(header);
-        composer.Visible = actions.Visible = !compact;
         store.Changed += RefreshTasks;
         RefreshTasks();
     }
@@ -524,15 +526,10 @@ internal sealed class TaskPanel : Panel
         e.DrawBackground();
         if (e.Index < 0) return;
         XElement task = (XElement)list.Items[e.Index];
-        bool done = TaskStore.IsDone(task);
         bool selected = (e.State & DrawItemState.Selected) != 0;
-        var textBounds = Rectangle.Inflate(e.Bounds, -8, 0);
-        string due = (string)task.Attribute("due");
-        string caption = (done ? "✓  " : "○  ") + task.Value + "  ·  " + TaskStore.Priority(task);
-        if (due != null) caption += "  ·  " + due.Replace('T', ' ').Substring(0, Math.Min(16, due.Length));
-        TextRenderer.DrawText(e.Graphics, caption, e.Font, textBounds,
-            selected ? SystemColors.HighlightText : done ? Color.DimGray : Ink,
-            TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        using (var background = new SolidBrush(Paper)) e.Graphics.FillRectangle(background, e.Bounds);
+        TaskCard.Draw(e.Graphics, new Rectangle(e.Bounds.X + 3, e.Bounds.Y + 2, e.Bounds.Width - 6, e.Bounds.Height - 5),
+            task, false, selected);
         e.DrawFocusRectangle();
     }
 

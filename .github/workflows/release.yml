@@ -1,0 +1,24 @@
+name: Release installer
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate release version
+        shell: pwsh
+        run: |
+          $version = [regex]::Match((Get-Content ReleaseInfo.cs -Raw), 'const string Version = "([0-9.]+)"').Groups[1].Value
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag and source version differ' }
+      - name: Build installer
+        shell: pwsh
+        run: ./build.ps1
+      - name: Publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME dist/*-Setup.exe dist/SHA256SUMS.txt --verify-tag --title "WorkStation-lan $env:GITHUB_REF_NAME" --generate-notes

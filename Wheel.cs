@@ -53,6 +53,7 @@ internal sealed class Wheel : Form
     private Point mouseAtReset;
     private bool mouseArmed;
     private Workstation workstation;
+    private readonly WheelAction[] actions = new WheelAction[8];
 
     internal Wheel()
     {
@@ -103,6 +104,7 @@ internal sealed class Wheel : Form
 
     private void OpenWheel()
     {
+        for (int i = 0; i < actions.Length; i++) actions[i] = workstation.GetAction(i);
         Point cursor = Cursor.Position;
         Rectangle area = Screen.FromPoint(cursor).WorkingArea;
         uint dpi = GetDpiForSystem();
@@ -151,8 +153,21 @@ internal sealed class Wheel : Form
         }
         else if (slot != None)
         {
-            tray.ShowBalloonTip(1500, "轮盘试用", "已触发：" + Names[slot], ToolTipIcon.None);
+            WheelAction action = actions[slot];
+            if (action == null)
+                tray.ShowBalloonTip(1500, "工作站轮盘", Names[slot] + "尚未绑定动作。", ToolTipIcon.Info);
+            else BeginInvoke((MethodInvoker)delegate
+            {
+                try { action.Run(); }
+                catch (System.ComponentModel.Win32Exception ex) { ShowActionError(ex); }
+                catch (InvalidOperationException ex) { ShowActionError(ex); }
+            });
         }
+    }
+
+    private void ShowActionError(Exception ex)
+    {
+        tray.ShowBalloonTip(3000, "无法运行动作", ex.Message, ToolTipIcon.Warning);
     }
 
     protected override bool ProcessCmdKey(ref Message m, Keys keyData)
@@ -257,7 +272,8 @@ internal sealed class Wheel : Form
         using (var line = new Pen(Color.FromArgb(77, 92, 111)))
         using (var labelFont = new Font("Microsoft YaHei UI", 12, GraphicsUnit.Pixel))
         using (var numberFont = new Font("Segoe UI", 10, GraphicsUnit.Pixel))
-        using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+        using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center,
+            Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
         {
             RectangleF circle = new RectangleF(1, 1, 218, 218);
             graphics.FillEllipse(background, circle);
@@ -269,7 +285,8 @@ internal sealed class Wheel : Form
                 double angle = index * Math.PI / 4;
                 float x = 110 + 76 * (float)Math.Sin(angle);
                 float y = 110 - 76 * (float)Math.Cos(angle);
-                graphics.DrawString(Names[index], labelFont, Brushes.White, x, y - 6, format);
+                string label = actions[index] == null ? Names[index] : actions[index].Name;
+                graphics.DrawString(label, labelFont, Brushes.White, new RectangleF(x - 25, y - 14, 50, 16), format);
                 graphics.DrawString(SlotNumbers[index].ToString(), numberFont, Brushes.LightSteelBlue, x, y + 9, format);
             }
             graphics.FillEllipse(selected == Home ? active : center, 81, 81, 58, 58);
