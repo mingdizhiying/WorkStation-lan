@@ -1,6 +1,6 @@
 # 工作站轮盘原型
 
-当前安装版为 0.8.0。运行 dist/WorkStation-lan-0.8.0-Setup.exe 安装，可从开始菜单启动，在 Windows「已安装的应用」中卸载。首次安装前从托盘退出旧原型，以释放热键。
+当前安装版为 0.8.1。运行 dist/WorkStation-lan-0.8.1-Setup.exe 安装，可从开始菜单启动，在 Windows「已安装的应用」中卸载。首次安装前从托盘退出旧原型，以释放热键。
 
 在「设置」点击「检查更新」，确认后下载并校验 GitHub Release 安装包，退出工作站并启动安装向导。私有仓库要求安装 GitHub CLI，并用 gh auth login 登录有仓库权限的账号。数据保存在用户 LocalAppData 下，安装和卸载会保留待办及插件设置。
 
