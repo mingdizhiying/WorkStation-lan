@@ -20,6 +20,11 @@ internal sealed class TaskStore
 
     internal bool WidgetVisible { get { return (bool?)data.Attribute("widget") ?? false; } }
     internal bool WidgetLocked { get { return (bool?)data.Attribute("locked") ?? false; } }
+    internal int WidgetZoom { get { return Math.Max(75, Math.Min(200, (int?)data.Attribute("widgetZoom") ?? 125)); } }
+    internal void SetWidgetZoom(int zoom)
+    {
+        Save(next => next.SetAttributeValue("widgetZoom", Math.Max(75, Math.Min(200, zoom))));
+    }
     internal string PluginDirectory { get { return (string)data.Attribute("plugins") ?? ""; } }
     internal void SetPluginDirectory(string directory)
     {
@@ -205,6 +210,8 @@ internal sealed class HomePage : Form
     private readonly CheckBox visibility;
     private readonly CheckBox autoStart = new CheckBox { Text = "登录 Windows 时自动启动", Dock = DockStyle.Top, Height = 42 };
     private readonly TextBox pluginDirectory = new TextBox { Dock = DockStyle.Fill, ReadOnly = true };
+    private readonly NumericUpDown widgetZoom = new NumericUpDown { Minimum = 75, Maximum = 200,
+        Increment = 5, Value = 125, Width = 85, AccessibleName = "桌面待办缩放百分比" };
     private readonly Button homeButton;
     private readonly Button settingsButton;
     private readonly Button wheelButton;
@@ -283,7 +290,17 @@ internal sealed class HomePage : Form
         updates.Controls.Add(new Label { Text = "当前版本 " + ReleaseInfo.Version + " · 私有仓库更新需登录 GitHub CLI",
             AutoSize = true });
         updates.Controls.Add(checkUpdate);
+        var zoomRow = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 46 };
+        zoomRow.Controls.Add(new Label { Text = "桌面待办大小（%）", AutoSize = true, Padding = new Padding(0, 5, 0, 0) });
+        zoomRow.Controls.Add(widgetZoom);
+        widgetZoom.ValueChanged += delegate
+        {
+            if (refreshing) return;
+            TaskPanel.TryWrite(delegate { store.SetWidgetZoom((int)widgetZoom.Value); });
+            RefreshSettings();
+        };
         settings.Controls.Add(updates);
+        settings.Controls.Add(zoomRow);
         settings.Controls.Add(plugins);
         settings.Controls.Add(new Label { Text = "插件文件夹（支持独立 .exe 插件）", Dock = DockStyle.Top, Height = 32 });
         settings.Controls.Add(autoStart);
@@ -327,6 +344,7 @@ internal sealed class HomePage : Form
     {
         refreshing = true;
         visibility.Checked = store.WidgetVisible;
+        widgetZoom.Value = store.WidgetZoom;
         pluginDirectory.Text = store.PluginDirectory;
         try { autoStart.Checked = StartupSettings.Enabled; autoStart.Enabled = true; }
         catch (Exception ex)

@@ -59,11 +59,15 @@ internal sealed class DesktopTasks : Form
     private void RenderCard()
     {
         uint dpi = GetDpiForWindow(Handle);
-        scale = dpi == 0 ? 1 : dpi / 96f;
+        scale = (dpi == 0 ? 1 : dpi / 96f) * store.WidgetZoom / 100f;
         using (Bitmap card = DrawCard())
         {
             Point position = Location;
             Size size = card.Size;
+            Rectangle area = Screen.FromPoint(position).WorkingArea;
+            position.X = Math.Max(area.Left, Math.Min(position.X, area.Right - size.Width));
+            position.Y = Math.Max(area.Top, Math.Min(position.Y, area.Bottom - size.Height));
+            if (Location != position) Location = position;
             if (Size != size) Size = size;
             Point origin = Point.Empty;
             var blend = new BlendFunction { Opacity = 255, AlphaFormat = 1 };
