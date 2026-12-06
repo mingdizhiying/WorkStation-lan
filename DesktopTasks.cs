@@ -22,6 +22,7 @@ internal sealed class DesktopTasks : Form
 
     internal DesktopTasks(TaskStore store, Action<XElement> openTask)
     {
+        Icon = AppIcon.Value;
         this.store = store;
         this.openTask = openTask;
         Text = "桌面待办";

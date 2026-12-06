@@ -16,6 +16,7 @@ CloseApplications=yes
 RestartApplications=no
 UninstallDisplayIcon={app}\WorkStation.exe
 WizardStyle=modern
+SetupIconFile=assets\workstation.ico
 [Files]
 Source: "dist\WorkStation.exe"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]

@@ -57,6 +57,7 @@ internal sealed class Wheel : Form
 
     internal Wheel()
     {
+        Icon = AppIcon.Value;
         Text = "工作站轮盘";
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
@@ -69,7 +70,7 @@ internal sealed class Wheel : Form
         trayMenu.Items.Insert(0, new ToolStripMenuItem("打开工作站", null, delegate { workstation.OpenHome(); }));
         trayMenu.Items.Insert(1, new ToolStripMenuItem("显示或隐藏桌面待办", null,
             delegate { workstation.ToggleWidget(); }));
-        tray = new NotifyIcon { Icon = SystemIcons.Application, Text = Text, ContextMenuStrip = trayMenu };
+        tray = new NotifyIcon { Icon = AppIcon.Value, Text = Text, ContextMenuStrip = trayMenu };
         tray.DoubleClick += delegate { workstation.OpenHome(); };
         timer.Tick += Tick;
     }

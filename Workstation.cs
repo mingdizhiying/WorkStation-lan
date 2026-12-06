@@ -225,6 +225,7 @@ internal sealed class HomePage : Form
 
     internal HomePage(TaskStore store, Action<bool> setWidget)
     {
+        Icon = AppIcon.Value;
         this.store = store;
         Text = "工作站 " + ReleaseInfo.Version;
         StartPosition = FormStartPosition.CenterScreen;
