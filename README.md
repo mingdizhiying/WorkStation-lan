@@ -1,6 +1,6 @@
 # 工作站轮盘原型
 
-当前安装版为 0.8.3。运行 dist/WorkStation-lan-0.8.3-Setup.exe 安装，可从开始菜单启动，在 Windows「已安装的应用」中卸载。首次安装前从托盘退出旧原型，以释放热键。
+当前安装版为 0.8.4。运行 dist/WorkStation-lan-0.8.4-Setup.exe 安装，可从开始菜单启动，在 Windows「已安装的应用」中卸载。首次安装前从托盘退出旧原型，以释放热键。
 
 使用最初选定的墨白图案作为应用、窗口、托盘及安装包图标。原始 PNG 与多尺寸 ICO 保存在 assets 下。
 
@@ -32,3 +32,5 @@
 ```powershell
 & 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' /nologo /codepage:65001 /target:winexe /optimize+ /r:System.Xml.Linq.dll /out:Workstation-v7.exe *.cs
 ```
+
+首页待办可选择按截止时间或按优先级排序，选择自动保存并同步桌面列表。时间由近到远，无日期排在最后。优先级从高到低，同级按时间排序。已完成任务统一放在末尾。托盘菜单提供重新注册快捷键入口。

@@ -52,7 +52,7 @@ internal sealed class DesktopTasks : Form
 
     private void RefreshCard()
     {
-        tasks = store.Tasks.OrderBy(TaskStore.IsDone).ToArray();
+        tasks = store.SortedTasks;
         firstRow = Math.Min(firstRow, Math.Max(0, tasks.Length - VisibleRows));
         if (Visible) RenderCard();
     }

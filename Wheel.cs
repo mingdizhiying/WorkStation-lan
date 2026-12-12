@@ -47,6 +47,7 @@ internal sealed class Wheel : Form
     private readonly int triggerKey = (int)MapVirtualKey(0x29, 3);
     private bool registered;
     private bool choosing;
+    private DateTime openedAt;
     private bool keyboardLocked;
     private int selected = None;
     private int arrows;
@@ -70,6 +71,12 @@ internal sealed class Wheel : Form
         trayMenu.Items.Insert(0, new ToolStripMenuItem("打开工作站", null, delegate { workstation.OpenHome(); }));
         trayMenu.Items.Insert(1, new ToolStripMenuItem("显示或隐藏桌面待办", null,
             delegate { workstation.ToggleWidget(); }));
+        trayMenu.Items.Insert(2, new ToolStripMenuItem("重新注册快捷键", null, delegate
+        {
+            if (registered) UnregisterHotKey(Handle, HotkeyId);
+            int error = RegisterShortcut();
+            tray.ShowBalloonTip(2000, "轮盘快捷键", error == 0 ? "快捷键已恢复注册。" : "注册失败，错误码：" + error, ToolTipIcon.Info);
+        }));
         tray = new NotifyIcon { Icon = AppIcon.Value, Text = Text, ContextMenuStrip = trayMenu };
         tray.DoubleClick += delegate { workstation.OpenHome(); };
         timer.Tick += Tick;
@@ -86,7 +93,7 @@ internal sealed class Wheel : Form
     {
         if (m.Msg == 0x0312 && m.WParam.ToInt32() == HotkeyId)
         {
-            if (!timer.Enabled && ControlDown() && IsDown(triggerKey)) OpenWheel();
+            if (!choosing && ControlDown() && IsDown(triggerKey)) OpenWheel();
             return;
         }
         if (choosing && (m.Msg == 0x0101 || m.Msg == 0x0105))
@@ -119,8 +126,10 @@ internal sealed class Wheel : Form
         ResetSelection();
         arrows = 0;
         choosing = true;
+        openedAt = DateTime.UtcNow;
         Show();
         Activate();
+        SetForegroundWindow(Handle);
         timer.Start();
     }
 
@@ -138,7 +147,7 @@ internal sealed class Wheel : Form
         if (choosing)
         {
             if (!ctrl || !trigger) Finish(selected);
-            else if (GetForegroundWindow() != Handle) Finish(None);
+            else if (GetForegroundWindow() != Handle && (DateTime.UtcNow - openedAt).TotalMilliseconds > 250) Finish(None);
             else if (!keyboardLocked) TrackMouse();
         }
         if (!choosing && !ctrl && !trigger) timer.Stop();
@@ -147,6 +156,7 @@ internal sealed class Wheel : Form
     private void Finish(int slot)
     {
         choosing = false;
+        timer.Stop();
         Hide();
         if (slot == Home)
         {
@@ -322,6 +332,8 @@ internal sealed class Wheel : Form
     private static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")]
     private static extern uint GetDpiForSystem();
     [DllImport("user32.dll")]

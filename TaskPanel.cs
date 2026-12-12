@@ -13,6 +13,8 @@ internal sealed class TaskPanel : Panel
     internal static readonly Color Ink = Color.FromArgb(25, 40, 59);
     private readonly TaskStore store;
     private readonly Action<XElement> openTask;
+    private readonly ComboBox sort = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList,
+        Dock = DockStyle.Right, Width = 125, AccessibleName = "待办排序方式" };
     private readonly FlowLayoutPanel cards = new FlowLayoutPanel { Dock = DockStyle.Fill,
         AutoScroll = true, WrapContents = true, Padding = new Padding(0, 8, 0, 8) };
     private readonly TextBox input = new TextBox { Dock = DockStyle.Fill, MaxLength = 240, AccessibleName = "新待办名称" };
@@ -32,6 +34,19 @@ internal sealed class TaskPanel : Panel
         add.FlatAppearance.BorderSize = 0;
         composer.Controls.Add(input);
         composer.Controls.Add(add);
+        var sortRow = new Panel { Dock = DockStyle.Top, Height = 36 };
+        sort.Items.AddRange(new object[] { "按截止时间", "按优先级" });
+        sort.SelectedIndex = store.TaskSort == "priority" ? 1 : 0;
+        sort.SelectedIndexChanged += delegate
+        {
+            string mode = sort.SelectedIndex == 1 ? "priority" : "time";
+            if (store.TaskSort == mode) return;
+            TryWrite(delegate { store.SetTaskSort(mode); });
+            sort.SelectedIndex = store.TaskSort == "priority" ? 1 : 0;
+        };
+        sortRow.Controls.Add(sort);
+        sortRow.Controls.Add(new Label { Text = "已完成置后 · 排序自动保存", Dock = DockStyle.Fill,
+            ForeColor = Color.FromArgb(100, 117, 139), TextAlign = ContentAlignment.MiddleLeft });
         add.Click += delegate { AddTask(); };
         input.KeyDown += delegate(object sender, KeyEventArgs e)
         {
@@ -39,6 +54,7 @@ internal sealed class TaskPanel : Panel
         };
         Controls.Add(cards);
         Controls.Add(composer);
+        Controls.Add(sortRow);
         Controls.Add(progress);
         Controls.Add(new Label { Text = "我的待办", Dock = DockStyle.Top, Height = 44,
             Font = new Font("Microsoft YaHei UI", 20, FontStyle.Bold), ForeColor = Ink });
@@ -61,10 +77,11 @@ internal sealed class TaskPanel : Panel
         Control[] old = cards.Controls.Cast<Control>().ToArray();
         cards.Controls.Clear();
         foreach (Control control in old) control.Dispose();
-        XElement[] tasks = store.Tasks;
+        XElement[] tasks = store.SortedTasks;
+        sort.SelectedIndex = store.TaskSort == "priority" ? 1 : 0;
         progress.Text = tasks.Length == 0 ? "添加第一条待办" :
             string.Format("{0} / {1} 项已完成", tasks.Count(TaskStore.IsDone), tasks.Length);
-        foreach (XElement task in tasks.OrderBy(TaskStore.IsDone))
+        foreach (XElement task in tasks)
             cards.Controls.Add(new PriorityTaskCard(task,
                 delegate { TryWrite(delegate { store.Toggle((string)task.Attribute("id")); }); },
                 delegate { openTask(task); },

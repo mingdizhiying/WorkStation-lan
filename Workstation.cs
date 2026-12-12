@@ -41,6 +41,32 @@ internal sealed class TaskStore
         }
     }
     internal XElement[] Tasks { get { return data.Elements("task").Select(task => new XElement(task)).ToArray(); } }
+    internal string TaskSort { get { return (string)data.Attribute("taskSort") == "priority" ? "priority" : "time"; } }
+    internal void SetTaskSort(string mode)
+    {
+        Save(next => next.SetAttributeValue("taskSort", mode == "priority" ? "priority" : "time"));
+    }
+    internal XElement[] SortedTasks
+    {
+        get
+        {
+            var tasks = Tasks.OrderBy(IsDone);
+            return (TaskSort == "priority"
+                ? tasks.ThenBy(PriorityRank).ThenBy(Deadline)
+                : tasks.ThenBy(Deadline).ThenBy(PriorityRank)).ToArray();
+        }
+    }
+    private static int PriorityRank(XElement task)
+    {
+        string priority = Priority(task);
+        return priority == "高" ? 0 : priority == "低" ? 2 : 1;
+    }
+    private static DateTime Deadline(XElement task)
+    {
+        DateTime due;
+        return DateTime.TryParse((string)task.Attribute("due"), System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out due) ? due : DateTime.MaxValue;
+    }
 
     internal WheelAction GetAction(int slot)
     {
