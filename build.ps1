@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
     New-Item -ItemType Directory -Force dist | Out-Null
-    & 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' /nologo /codepage:65001 /target:winexe /optimize+ /r:System.Xml.Linq.dll /r:System.Web.Extensions.dll /win32icon:assets\workstation.ico /resource:assets\workstation.ico,WorkStation.Icon /out:dist\WorkStation.exe *.cs
+    & 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' /nologo /codepage:65001 /target:winexe /optimize+ /r:System.Xml.Linq.dll /r:System.Web.Extensions.dll /win32icon:assets\workstation.ico /resource:assets\workstation.ico,WorkStation.Icon /resource:assets\workstation.png,WorkStation.Brand /out:dist\WorkStation.exe *.cs
     if ($LASTEXITCODE) { throw 'Compile failed' }
     $version = [regex]::Match((Get-Content ReleaseInfo.cs -Raw), 'const string Version = "([0-9.]+)"').Groups[1].Value
     if (!$version) { throw 'Missing release version' }

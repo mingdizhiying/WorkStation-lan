@@ -55,6 +55,7 @@ internal sealed class Wheel : Form
     private bool mouseArmed;
     private Workstation workstation;
     private readonly WheelAction[] actions = new WheelAction[8];
+    private readonly Bitmap[] actionIcons = new Bitmap[8];
 
     internal Wheel()
     {
@@ -107,19 +108,47 @@ internal sealed class Wheel : Form
     internal void ShowTray()
     {
         workstation = new Workstation();
+        workstation.ActionsChanged += ReloadActions;
+        ReloadActions();
         tray.Visible = true;
+    }
+
+    private void ReloadActions()
+    {
+        for (int i = 0; i < actions.Length; i++)
+        {
+            WheelAction next = workstation.GetAction(i), previous = actions[i];
+            if (previous != null && next != null && previous.Kind == next.Kind && previous.Target == next.Target)
+            {
+                actions[i] = next;
+                continue;
+            }
+            if (actionIcons[i] != null) actionIcons[i].Dispose();
+            actionIcons[i] = null;
+            actions[i] = next;
+            if (next == null || (next.Kind != "app" && next.Kind != "plugin") || !next.IsValid()) continue;
+            try
+            {
+                using (Icon icon = Icon.ExtractAssociatedIcon(next.Target))
+                    if (icon != null) actionIcons[i] = icon.ToBitmap();
+            }
+            catch (ArgumentException) { }
+            catch (System.IO.IOException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        Invalidate();
     }
 
     private void OpenWheel()
     {
-        for (int i = 0; i < actions.Length; i++) actions[i] = workstation.GetAction(i);
         Point cursor = Cursor.Position;
         Rectangle area = Screen.FromPoint(cursor).WorkingArea;
         uint dpi = GetDpiForSystem();
         IntPtr monitor = MonitorFromPoint(cursor, 2);
         uint xDpi, yDpi;
         if (GetDpiForMonitor(monitor, 0, out xDpi, out yDpi) == 0) dpi = xDpi;
-        int size = Math.Min(Math.Min(area.Width, area.Height), (int)Math.Round(220 * dpi / 96.0));
+        int size = Math.Min(Math.Min(area.Width, area.Height), (int)Math.Round(PopupWheelPainter.Diameter * dpi / 96.0));
         Bounds = new Rectangle(
             Math.Max(area.Left, Math.Min(cursor.X - size / 2, area.Right - size)),
             Math.Max(area.Top, Math.Min(cursor.Y - size / 2, area.Bottom - size)), size, size);
@@ -274,42 +303,27 @@ internal sealed class Wheel : Form
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        Graphics graphics = e.Graphics;
-        graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        graphics.ScaleTransform(ClientSize.Width / 220f, ClientSize.Height / 220f);
-        using (var background = new SolidBrush(Color.FromArgb(28, 38, 53)))
-        using (var active = new SolidBrush(Color.FromArgb(43, 89, 136)))
-        using (var center = new SolidBrush(Color.FromArgb(43, 55, 73)))
-        using (var line = new Pen(Color.FromArgb(77, 92, 111)))
-        using (var labelFont = new Font("Microsoft YaHei UI", 12, GraphicsUnit.Pixel))
-        using (var numberFont = new Font("Segoe UI", 10, GraphicsUnit.Pixel))
-        using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center,
-            Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+        PopupWheelPainter.Draw(e.Graphics, ClientSize, actions, actionIcons, selected);
+    }
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        if (ClientSize.Width < 1 || ClientSize.Height < 1) return;
+        Region previous = Region;
+        using (var circle = new GraphicsPath())
         {
-            RectangleF circle = new RectangleF(1, 1, 218, 218);
-            graphics.FillEllipse(background, circle);
-            if (selected >= 0 && selected < 8) graphics.FillPie(active, 1, 1, 218, 218, selected * 45 - 112.5f, 45);
-            for (int index = 0; index < 8; index++)
-            {
-                double edge = (index * 45 - 112.5) * Math.PI / 180;
-                graphics.DrawLine(line, 110, 110, 110 + 108 * (float)Math.Cos(edge), 110 + 108 * (float)Math.Sin(edge));
-                double angle = index * Math.PI / 4;
-                float x = 110 + 76 * (float)Math.Sin(angle);
-                float y = 110 - 76 * (float)Math.Cos(angle);
-                string label = actions[index] == null ? Names[index] : actions[index].Name;
-                graphics.DrawString(label, labelFont, Brushes.White, new RectangleF(x - 25, y - 14, 50, 16), format);
-                graphics.DrawString(SlotNumbers[index].ToString(), numberFont, Brushes.LightSteelBlue, x, y + 9, format);
-            }
-            graphics.FillEllipse(selected == Home ? active : center, 81, 81, 58, 58);
-            graphics.DrawString("首页", labelFont, Brushes.White, 110, 104, format);
-            graphics.DrawString("5 / Enter", numberFont, Brushes.LightSteelBlue, 110, 119, format);
+            circle.AddEllipse(0, 0, ClientSize.Width, ClientSize.Height);
+            Region = new Region(circle);
         }
+        if (previous != null) previous.Dispose();
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            foreach (Bitmap icon in actionIcons) if (icon != null) icon.Dispose();
             if (workstation != null) workstation.Dispose();
             if (registered && IsHandleCreated) UnregisterHotKey(Handle, HotkeyId);
             timer.Dispose();

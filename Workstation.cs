@@ -153,6 +153,7 @@ internal sealed class TaskStore
 
 internal sealed class Workstation : IDisposable
 {
+    internal event Action ActionsChanged;
     private readonly TaskStore store;
     private HomePage home;
     private DesktopTasks widget;
@@ -164,7 +165,10 @@ internal sealed class Workstation : IDisposable
         store = new TaskStore(Path.Combine(directory, "tasks.xml"));
         ApplyWidgetSetting();
         store.Changed += ApplyWidgetSetting;
+        store.Changed += NotifyActionsChanged;
     }
+
+    private void NotifyActionsChanged() { if (ActionsChanged != null) ActionsChanged(); }
 
     internal void OpenHome()
     {
@@ -222,6 +226,7 @@ internal sealed class Workstation : IDisposable
     {
         disposing = true;
         store.Changed -= ApplyWidgetSetting;
+        store.Changed -= NotifyActionsChanged;
         if (home != null) home.Dispose();
         if (widget != null) widget.Dispose();
     }
