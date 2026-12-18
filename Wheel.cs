@@ -313,7 +313,9 @@ internal sealed class Wheel : Form
         Region previous = Region;
         using (var circle = new GraphicsPath())
         {
-            circle.AddEllipse(0, 0, ClientSize.Width, ClientSize.Height);
+            float insetX = ClientSize.Width * 12f / PopupWheelPainter.Diameter;
+            float insetY = ClientSize.Height * 12f / PopupWheelPainter.Diameter;
+            circle.AddEllipse(insetX, insetY, ClientSize.Width - 2 * insetX, ClientSize.Height - 2 * insetY);
             Region = new Region(circle);
         }
         if (previous != null) previous.Dispose();
