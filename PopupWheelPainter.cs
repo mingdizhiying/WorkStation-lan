@@ -12,7 +12,8 @@ internal static class PopupWheelPainter
         g.ScaleTransform(size.Width / (float)Diameter, size.Height / (float)Diameter);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        using (var paper = new SolidBrush(Paper)) g.FillEllipse(paper, 0, 0, Diameter, Diameter);
+        // The form's circular Region clips the exterior without blending with the color key.
+        using (var paper = new SolidBrush(Paper)) g.FillRectangle(paper, 0, 0, Diameter, Diameter);
         Color ink = Color.FromArgb(34, 49, 68);
         Color muted = Color.FromArgb(106, 119, 135);
         using (var text = new SolidBrush(ink))
