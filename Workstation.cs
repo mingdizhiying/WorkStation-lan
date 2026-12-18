@@ -319,7 +319,7 @@ internal sealed class HomePage : Form
         var updates = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 76, FlowDirection = FlowDirection.TopDown };
         var checkUpdate = new Button { Text = "检查更新", AutoSize = true };
         checkUpdate.Click += delegate { ClientUpdates.Check(this, checkUpdate); };
-        updates.Controls.Add(new Label { Text = "当前版本 " + ReleaseInfo.Version + " · 私有仓库更新需登录 GitHub CLI",
+        updates.Controls.Add(new Label { Text = "当前版本 " + ReleaseInfo.Version + " · 从 GitHub Releases 获取更新",
             AutoSize = true });
         updates.Controls.Add(checkUpdate);
         var zoomRow = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 46 };
