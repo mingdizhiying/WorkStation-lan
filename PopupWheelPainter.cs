@@ -12,7 +12,7 @@ internal static class PopupWheelPainter
         g.ScaleTransform(size.Width / (float)Diameter, size.Height / (float)Diameter);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        // The window's transparency key is visible only through the spaces between surfaces.
+        using (var paper = new SolidBrush(Paper)) g.FillEllipse(paper, 0, 0, Diameter, Diameter);
         Color ink = Color.FromArgb(34, 49, 68);
         Color muted = Color.FromArgb(106, 119, 135);
         using (var text = new SolidBrush(ink))
@@ -64,7 +64,20 @@ internal static class PopupWheelPainter
                 g.DrawString(keys[i].ToString(), keyFont, chosen ? Brushes.WhiteSmoke : secondary,
                     new RectangleF(keyX - 10, keyY - 6, 20, 13), format);
             }
-            if (selected == 8) g.FillEllipse(active, 109, 109, 102, 102);
+            // Cut only the radial separators through to the window transparency key.
+            g.SmoothingMode = SmoothingMode.None;
+            for (int i = 0; i < 8; i++)
+                using (var gap = new GraphicsPath())
+                {
+                    float start = -112.5f + i * 45 - 1.2f;
+                    gap.AddArc(12, 12, 296, 296, start, 2.4f);
+                    gap.AddArc(102, 102, 116, 116, start + 2.4f, -2.4f);
+                    gap.CloseFigure();
+                    g.FillPath(Brushes.Magenta, gap);
+                }
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.FillEllipse(selected == 8 ? (Brush)active : normal, 109, 109, 102, 102);
+            g.DrawEllipse(line, 109, 109, 102, 102);
             g.DrawImage(AppIcon.Brand, 145, 122, 30, 30);
             string center = selected >= 0 && selected < 8
                 ? (actions[selected] == null ? "尚未绑定" : actions[selected].Name) : "工作站";
