@@ -13,6 +13,11 @@ internal sealed class TaskPanel : Panel
     internal static readonly Color Ink = Color.FromArgb(25, 40, 59);
     private readonly TaskStore store;
     private readonly Action<XElement> openTask;
+    internal string CurrentTab { get; private set; }
+    private readonly FlowLayoutPanel tabs = new FlowLayoutPanel { Dock = DockStyle.Fill,
+        WrapContents = false, AutoScroll = true };
+    private readonly Button rename = new Button { Text = "改名", Width = 60, Dock = DockStyle.Right };
+    private readonly string[] modes = { "time", "priority", "tab" };
     private readonly ComboBox sort = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList,
         Dock = DockStyle.Right, Width = 125, AccessibleName = "待办排序方式" };
     private readonly FlowLayoutPanel cards = new FlowLayoutPanel { Dock = DockStyle.Fill,
@@ -35,18 +40,18 @@ internal sealed class TaskPanel : Panel
         composer.Controls.Add(input);
         composer.Controls.Add(add);
         var sortRow = new Panel { Dock = DockStyle.Top, Height = 36 };
-        sort.Items.AddRange(new object[] { "按截止时间", "按优先级" });
-        sort.SelectedIndex = store.TaskSort == "priority" ? 1 : 0;
+        sort.Items.AddRange(new object[] { "按截止时间", "按优先级", "按标签页" });
+        sort.SelectedIndex = Math.Max(0, Array.IndexOf(modes, store.TaskSort));
         sort.SelectedIndexChanged += delegate
         {
-            string mode = sort.SelectedIndex == 1 ? "priority" : "time";
+            string mode = modes[sort.SelectedIndex];
             if (store.TaskSort == mode) return;
             TryWrite(delegate { store.SetTaskSort(mode); });
-            sort.SelectedIndex = store.TaskSort == "priority" ? 1 : 0;
+            sort.SelectedIndex = Math.Max(0, Array.IndexOf(modes, store.TaskSort));
         };
-        sortRow.Controls.Add(sort);
         sortRow.Controls.Add(new Label { Text = "已完成置后 · 排序自动保存", Dock = DockStyle.Fill,
             ForeColor = Color.FromArgb(100, 117, 139), TextAlign = ContentAlignment.MiddleLeft });
+        sortRow.Controls.Add(sort);
         add.Click += delegate { AddTask(); };
         input.KeyDown += delegate(object sender, KeyEventArgs e)
         {
@@ -55,6 +60,18 @@ internal sealed class TaskPanel : Panel
         Controls.Add(cards);
         Controls.Add(composer);
         Controls.Add(sortRow);
+        var strip = new Panel { Dock = DockStyle.Top, Height = 54 };
+        var actions = new Panel { Dock = DockStyle.Right, Width = 152 };
+        var create = new Button { Text = "＋ 标签页", Dock = DockStyle.Fill };
+        create.Click += delegate { EditTab(null); };
+        rename.Click += delegate { EditTab(CurrentTab); };
+        actions.Controls.Add(create);
+        actions.Controls.Add(rename);
+        strip.Controls.Add(tabs);
+        var holder = new Panel { Dock = DockStyle.Right, Width = actions.Width, Padding = new Padding(0, 0, 0, 20) };
+        holder.Controls.Add(actions);
+        strip.Controls.Add(holder);
+        Controls.Add(strip);
         Controls.Add(progress);
         Controls.Add(new Label { Text = "我的待办", Dock = DockStyle.Top, Height = 44,
             Font = new Font("Microsoft YaHei UI", 20, FontStyle.Bold), ForeColor = Ink });
@@ -63,11 +80,69 @@ internal sealed class TaskPanel : Panel
         RefreshTasks();
     }
 
+    private void EditTab(string id)
+    {
+        using (var dialog = new Form { Text = id == null ? "新建标签页" : "重命名标签页",
+            FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
+            MinimizeBox = false, MaximizeBox = false, ClientSize = new Size(320, 100), Font = Font })
+        {
+            var name = new TextBox { Text = id == null ? "" : store.TabName(id), MaxLength = 24,
+                Location = new Point(16, 14), Width = 288 };
+            var save = new Button { Text = "保存", Bounds = new Rectangle(224, 54, 80, 32) };
+            save.Click += delegate
+            {
+                try
+                {
+                    TryWrite(delegate
+                    {
+                        SelectTab(store.SaveTab(id, name.Text));
+                        dialog.Close();
+                    });
+                }
+                catch (ArgumentException ex) { MessageBox.Show(dialog, ex.Message); }
+            };
+            dialog.Controls.AddRange(new Control[] { name, save });
+            dialog.AcceptButton = save;
+            dialog.ShowDialog(FindForm());
+        }
+    }
+
+    private void SelectTab(string id)
+    {
+        CurrentTab = id;
+        cards.AutoScrollPosition = Point.Empty;
+        RefreshTasks();
+        foreach (Control button in tabs.Controls)
+            if ((string)button.Tag == id) tabs.ScrollControlIntoView(button);
+    }
+
+    private void RefreshTabs()
+    {
+        var ids = new string[] { null }.Concat(store.Tabs).ToArray();
+        while (tabs.Controls.Count < ids.Length)
+        {
+            var button = new Button { AutoSize = true, Height = 32, FlatStyle = FlatStyle.Flat,
+                UseMnemonic = false, Margin = new Padding(0, 0, 6, 0) };
+            button.FlatAppearance.BorderSize = 0;
+            button.Click += delegate { SelectTab((string)button.Tag); };
+            tabs.Controls.Add(button);
+        }
+        for (int i = 0; i < ids.Length; i++)
+        {
+            Control button = tabs.Controls[i];
+            button.Tag = ids[i];
+            button.Text = store.TabName(ids[i]);
+            button.BackColor = CurrentTab == ids[i] ? Color.FromArgb(38, 78, 128) : Color.White;
+            button.ForeColor = CurrentTab == ids[i] ? Color.White : Ink;
+        }
+        rename.Enabled = CurrentTab != null;
+    }
+
     private void AddTask()
     {
         string title = input.Text.Trim();
         if (title.Length == 0) { input.Focus(); return; }
-        TryWrite(delegate { store.Add(title); input.Clear(); });
+        TryWrite(delegate { store.Add(title, tab: CurrentTab ?? TaskStore.DefaultTab); input.Clear(); });
     }
 
     private void RefreshTasks()
@@ -77,12 +152,13 @@ internal sealed class TaskPanel : Panel
         Control[] old = cards.Controls.Cast<Control>().ToArray();
         cards.Controls.Clear();
         foreach (Control control in old) control.Dispose();
-        XElement[] tasks = store.SortedTasks;
-        sort.SelectedIndex = store.TaskSort == "priority" ? 1 : 0;
+        RefreshTabs();
+        XElement[] tasks = store.InTab(CurrentTab);
+        sort.SelectedIndex = Math.Max(0, Array.IndexOf(modes, store.TaskSort));
         progress.Text = tasks.Length == 0 ? "添加第一条待办" :
             string.Format("{0} / {1} 项已完成", tasks.Count(TaskStore.IsDone), tasks.Length);
         foreach (XElement task in tasks)
-            cards.Controls.Add(new PriorityTaskCard(task,
+            cards.Controls.Add(new PriorityTaskCard(task, store.TabName(TaskStore.TabOf(task)),
                 delegate { TryWrite(delegate { store.Toggle((string)task.Attribute("id")); }); },
                 delegate { openTask(task); },
                 delegate
@@ -123,7 +199,7 @@ internal sealed class PriorityTaskCard : UserControl
 {
     private readonly Color accent;
 
-    internal PriorityTaskCard(XElement task, Action toggle, Action edit, Action delete)
+    internal PriorityTaskCard(XElement task, string tabName, Action toggle, Action edit, Action delete)
     {
         DoubleBuffered = true;
         BackColor = Color.White;
@@ -145,7 +221,7 @@ internal sealed class PriorityTaskCard : UserControl
         DateTime deadline;
         string due = DateTime.TryParseExact((string)task.Attribute("due"), "s", CultureInfo.InvariantCulture,
             DateTimeStyles.None, out deadline) ? "截止 " + deadline.ToString("MM.dd HH:mm") : "无截止时间";
-        var date = new Label { Text = due, Location = new Point(45, 63), Size = new Size(190, 20),
+        var date = new Label { Text = due + " · " + tabName, AutoEllipsis = true, UseMnemonic = false, Location = new Point(45, 63), Size = new Size(190, 20),
             Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right,
             ForeColor = Color.FromArgb(98, 115, 136), Font = new Font("Microsoft YaHei UI", 9) };
         var notes = new Label { Text = (string)task.Attribute("notes") ?? "", AutoEllipsis = true,

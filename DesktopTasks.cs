@@ -17,7 +17,18 @@ internal sealed class DesktopTasks : Form
     private readonly TaskStore store;
     private readonly Action<XElement> openTask;
     private XElement[] tasks = new XElement[0];
+    private const int FooterHeight = 32;
+    private const int TabsPerPage = 3;
+    private const int TabWidth = 76;
     private int firstRow;
+    private string currentTab;
+    private string[] tabs;
+    private int tabStart;
+    private string expanded;
+    private int detailScroll, maxScroll, footerTop;
+    private Rectangle detailBounds;
+    private readonly Rectangle[] rows = new Rectangle[VisibleRows];
+    private readonly bool[] clipped = new bool[VisibleRows];
     private float scale = 1;
 
     internal DesktopTasks(TaskStore store, Action<XElement> openTask)
@@ -52,7 +63,9 @@ internal sealed class DesktopTasks : Form
 
     private void RefreshCard()
     {
-        tasks = store.SortedTasks;
+        tabs = new string[] { null }.Concat(store.Tabs).ToArray();
+        tasks = store.InTab(currentTab);
+        Collapse();
         firstRow = Math.Min(firstRow, Math.Max(0, tasks.Length - VisibleRows));
         if (Visible) RenderCard();
     }
@@ -63,7 +76,8 @@ internal sealed class DesktopTasks : Form
         scale = (dpi == 0 ? 1 : dpi / 96f) * store.WidgetZoom / 100f;
         using (Bitmap card = DrawCard())
         {
-            Point position = Location;
+            Point position = store.WidgetLocation ?? Location;
+            if (!Screen.AllScreens.Any(screen => screen.WorkingArea.Contains(position))) position = Location;
             Size size = card.Size;
             Rectangle area = Screen.FromPoint(position).WorkingArea;
             position.X = Math.Max(area.Left, Math.Min(position.X, area.Right - size.Width));
@@ -93,10 +107,79 @@ internal sealed class DesktopTasks : Form
         }
     }
 
+    private void Collapse()
+    {
+        expanded = null;
+        detailScroll = maxScroll = 0;
+        detailBounds = Rectangle.Empty;
+    }
+
+    private string LayoutRows(int rowCount, Font body)
+    {
+        string detail = null;
+        int top = HeaderHeight;
+        Array.Clear(rows, 0, rows.Length);
+        detailBounds = Rectangle.Empty;
+        using (var sample = new Bitmap(1, 1))
+        using (var g = Graphics.FromImage(sample))
+        {
+            g.ScaleTransform(scale, scale);
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            for (int i = 0; i < rowCount; i++)
+            {
+                rows[i] = new Rectangle(1, top + 4, CardWidth - 2, RowHeight - 5);
+                top += RowHeight;
+                if (tasks.Length == 0) continue;
+                XElement task = tasks[firstRow + i];
+                clipped[i] = TaskCard.Clipped(g, task, rows[i].Width);
+                if (!clipped[i] || (string)task.Attribute("id") != expanded) continue;
+                detail = TaskCard.Caption(task) + "\n" + ((string)task.Attribute("notes") ?? "").TrimEnd();
+                int textHeight = (int)Math.Ceiling(g.MeasureString(detail, body, CardWidth - 34).Height) + 4;
+                int available = (int)(Screen.FromPoint(Location).WorkingArea.Height / scale)
+                    - HeaderHeight - rowCount * RowHeight - FooterHeight - 26;
+                int visible = Math.Min(textHeight, Math.Max(36, Math.Min(180, available)));
+                maxScroll = textHeight - visible;
+                detailScroll = Math.Min(detailScroll, maxScroll);
+                detailBounds = new Rectangle(1, top, CardWidth - 2, visible + 12);
+                top += detailBounds.Height;
+            }
+        }
+        footerTop = top + 4;
+        return detail;
+    }
+
+    private void DrawTabs(Graphics g, Font font, StringFormat format, Brush background, Brush muted)
+    {
+        g.FillRectangle(background, 1, footerTop, CardWidth - 2, FooterHeight);
+        format.Alignment = StringAlignment.Center;
+        if (tabStart > 0)
+            g.DrawString("◀", font, muted, new RectangleF(0, footerTop, 24, FooterHeight), format);
+        if (tabStart + TabsPerPage < tabs.Length)
+            g.DrawString("▶", font, muted, new RectangleF(CardWidth - 24, footerTop, 24, FooterHeight), format);
+        for (int i = 0; i < TabsPerPage && i + tabStart < tabs.Length; i++)
+        {
+            string id = tabs[tabStart + i];
+            int x = 24 + i * TabWidth;
+            if (id == currentTab)
+                g.FillRectangle(Brushes.LightSkyBlue, x + 10, footerTop + FooterHeight - 3, TabWidth - 20, 2);
+            g.DrawString(store.TabName(id), font, id == currentTab ? Brushes.White : muted,
+                new RectangleF(x, footerTop, TabWidth, FooterHeight), format);
+        }
+    }
+
     private Bitmap DrawCard()
     {
         int rowCount = Math.Max(1, Math.Min(VisibleRows, tasks.Length));
-        int height = HeaderHeight + rowCount * RowHeight + 8;
+        using (var body = new Font("Microsoft YaHei UI", 12, GraphicsUnit.Pixel))
+        {
+            string detail = LayoutRows(rowCount, body);
+            return PaintCard(rowCount, body, detail);
+        }
+    }
+
+    private Bitmap PaintCard(int rowCount, Font rowFont, string detail)
+    {
+        int height = footerTop + FooterHeight + 2;
         var card = new Bitmap((int)Math.Ceiling(CardWidth * scale), (int)Math.Ceiling(height * scale),
             PixelFormat.Format32bppPArgb);
         using (Graphics graphics = Graphics.FromImage(card))
@@ -105,7 +188,6 @@ internal sealed class DesktopTasks : Form
         using (var outline = new Pen(Color.FromArgb(78, 220, 230, 246)))
         using (var muted = new SolidBrush(Color.FromArgb(213, 220, 232)))
         using (var titleFont = new Font("Microsoft YaHei UI", 12, FontStyle.Bold, GraphicsUnit.Pixel))
-        using (var rowFont = new Font("Microsoft YaHei UI", 12, GraphicsUnit.Pixel))
         using (var format = new StringFormat { Trimming = StringTrimming.EllipsisCharacter,
             FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center })
         using (var shape = new GraphicsPath())
@@ -114,7 +196,7 @@ internal sealed class DesktopTasks : Form
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             const int diameter = 20;
-            int panelHeight = tasks.Length == 0 ? height : HeaderHeight;
+            int panelHeight = tasks.Length == 0 ? footerTop : HeaderHeight;
             shape.AddArc(1, 1, diameter, diameter, 180, 90);
             shape.AddArc(CardWidth - diameter - 1, 1, diameter, diameter, 270, 90);
             shape.AddArc(CardWidth - diameter - 1, panelHeight - diameter - 1, diameter, diameter, 0, 90);
@@ -134,33 +216,86 @@ internal sealed class DesktopTasks : Form
             for (int index = 0; index < rowCount && firstRow + index < tasks.Length; index++)
             {
                 XElement task = tasks[firstRow + index];
-                TaskCard.Draw(graphics, new Rectangle(1, HeaderHeight + index * RowHeight + 4,
-                    CardWidth - 2, RowHeight - 5), task, true, false);
+                TaskCard.Draw(graphics, rows[index], task, clipped[index], expanded == (string)task.Attribute("id"));
             }
+            if (detail != null)
+            {
+                graphics.FillRectangle(background, detailBounds);
+                var state = graphics.Save();
+                graphics.SetClip(new Rectangle(12, detailBounds.Top + 6, CardWidth - 24, detailBounds.Height - 12));
+                graphics.DrawString(detail, rowFont, Brushes.White, new RectangleF(14,
+                    detailBounds.Top + 6 - detailScroll, CardWidth - 34, detailBounds.Height + maxScroll));
+                graphics.Restore(state);
+                if (maxScroll > 0)
+                {
+                    int track = detailBounds.Height - 12;
+                    int thumb = Math.Max(8, track * track / (track + maxScroll));
+                    graphics.FillRectangle(muted, CardWidth - 8, detailBounds.Top + 6 +
+                        detailScroll * (track - thumb) / maxScroll, 2, thumb);
+                }
+            }
+            DrawTabs(graphics, rowFont, format, background, muted);
         }
         return card;
+    }
+
+    private void ClickTab(int x)
+    {
+        if (x < 24 || x >= CardWidth - 24)
+        {
+            int page = tabStart + (x < 24 ? -TabsPerPage : TabsPerPage);
+            if (page < 0 || page >= tabs.Length) return;
+            tabStart = page;
+        }
+        else
+        {
+            int index = tabStart + (x - 24) / TabWidth;
+            if (index >= tabs.Length) return;
+            currentTab = tabs[index];
+            firstRow = 0;
+            RefreshCard();
+            return;
+        }
+        RenderCard();
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
-        if (store.WidgetLocked || e.Button != MouseButtons.Left || e.Y / scale < HeaderHeight) return;
-        float y = e.Y / scale - HeaderHeight;
-        int index = (int)(y / RowHeight);
-        float rowY = y - index * RowHeight;
-        if (index >= VisibleRows || firstRow + index >= tasks.Length || rowY < 4 || rowY >= RowHeight - 1) return;
+        if (e.Button != MouseButtons.Left) return;
+        int x = (int)(e.X / scale), y = (int)(e.Y / scale);
+        if (y >= footerTop && y < footerTop + FooterHeight) { ClickTab(x); return; }
+        int index = Array.FindIndex(rows, r => r.Contains(x, y));
+        if (index < 0 || firstRow + index >= tasks.Length) return;
         XElement task = tasks[firstRow + index];
-        if (e.X / scale >= 7 && e.X / scale <= 26 && rowY >= 10 && rowY <= 30)
-            TaskPanel.TryWrite(delegate { store.Toggle((string)task.Attribute("id")); });
-        else openTask(task);
+        string id = (string)task.Attribute("id");
+        int rowY = y - rows[index].Top;
+        if (x >= 5 && x <= 28 && rowY >= 4 && rowY <= 29)
+            TaskPanel.TryWrite(delegate { store.Toggle(id); });
+        else if (x >= 29 && rowY < 28)
+        {
+            if (!clipped[index]) return;
+            bool show = expanded != id;
+            Collapse();
+            if (show) expanded = id;
+            RenderCard();
+        }
+        else if (!store.WidgetLocked) openTask(task);
     }
 
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
-        if (e.Delta == 0 || tasks.Length <= VisibleRows) return;
+        if (e.Delta == 0) return;
+        if (maxScroll > 0 && detailBounds.Contains((int)(e.X / scale), (int)(e.Y / scale)))
+        {
+            detailScroll = Math.Max(0, Math.Min(maxScroll, detailScroll - Math.Sign(e.Delta) * 36));
+            RenderCard();
+            return;
+        }
         int next = Math.Max(0, Math.Min(firstRow - Math.Sign(e.Delta), tasks.Length - VisibleRows));
         if (next == firstRow) return;
+        Collapse();
         firstRow = next;
         RenderCard();
     }

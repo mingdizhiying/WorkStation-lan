@@ -41,16 +41,52 @@ internal sealed class TaskStore
         }
     }
     internal XElement[] Tasks { get { return data.Elements("task").Select(task => new XElement(task)).ToArray(); } }
-    internal string TaskSort { get { return (string)data.Attribute("taskSort") == "priority" ? "priority" : "time"; } }
+    internal const string DefaultTab = "default";
+    internal string[] Tabs
+    {
+        get { return new[] { DefaultTab }.Concat(data.Elements("tab").Select(t => (string)t.Attribute("id"))).ToArray(); }
+    }
+    internal static string TabOf(XElement task) { return (string)task.Attribute("tab") ?? DefaultTab; }
+    internal string TabName(string id)
+    {
+        if (id == null) return "全部";
+        if (id == DefaultTab) return (string)data.Attribute("defaultTabName") ?? "默认";
+        return data.Elements("tab").Single(t => (string)t.Attribute("id") == id).Value;
+    }
+    internal string SaveTab(string id, string name)
+    {
+        name = name.Trim();
+        if (name.Length == 0 || name.Length > 24 || name == "全部" ||
+            Tabs.Any(t => t != id && string.Equals(TabName(t), name, StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException("请填写 1–24 个字符，名称不能重复或使用「全部」。");
+        string key = id ?? Guid.NewGuid().ToString();
+        Save(next =>
+        {
+            if (id == null) next.Add(new XElement("tab", new XAttribute("id", key), name));
+            else if (id == DefaultTab) next.SetAttributeValue("defaultTabName", name);
+            else next.Elements("tab").Single(t => (string)t.Attribute("id") == id).Value = name;
+        });
+        return key;
+    }
+    internal XElement[] InTab(string id)
+    {
+        return SortedTasks.Where(t => id == null || TabOf(t) == id).ToArray();
+    }
+    internal string TaskSort { get { return (string)data.Attribute("taskSort") ?? "time"; } }
     internal void SetTaskSort(string mode)
     {
-        Save(next => next.SetAttributeValue("taskSort", mode == "priority" ? "priority" : "time"));
+        Save(next => next.SetAttributeValue("taskSort", mode == "priority" || mode == "tab" ? mode : "time"));
     }
     internal XElement[] SortedTasks
     {
         get
         {
             var tasks = Tasks.OrderBy(IsDone);
+            if (TaskSort == "tab")
+            {
+                var order = Tabs;
+                tasks = tasks.ThenBy(t => Array.IndexOf(order, TabOf(t)));
+            }
             return (TaskSort == "priority"
                 ? tasks.ThenBy(PriorityRank).ThenBy(Deadline)
                 : tasks.ThenBy(Deadline).ThenBy(PriorityRank)).ToArray();
@@ -96,24 +132,25 @@ internal sealed class TaskStore
             next.SetAttributeValue("y", location.Y);
         });
     }
-    internal void Add(string title, string priority = "一般", DateTime? due = null, string notes = null)
+    internal void Add(string title, string priority = "一般", DateTime? due = null, string notes = null, string tab = DefaultTab)
     {
         Save(next =>
         {
             var task = new XElement("task", new XAttribute("id", Guid.NewGuid()));
-            SetDetails(task, title, priority, due, notes);
+            SetDetails(task, title, priority, due, notes, tab);
             next.Add(task);
         });
     }
 
-    internal void Edit(string id, string title, string priority, DateTime? due, string notes)
+    internal void Edit(string id, string title, string priority, DateTime? due, string notes, string tab)
     {
-        Save(next => SetDetails(Find(next, id), title, priority, due, notes));
+        Save(next => SetDetails(Find(next, id), title, priority, due, notes, tab));
     }
 
-    private static void SetDetails(XElement task, string title, string priority, DateTime? due, string notes)
+    private static void SetDetails(XElement task, string title, string priority, DateTime? due, string notes, string tab)
     {
         task.Value = title;
+        task.SetAttributeValue("tab", tab);
         task.SetAttributeValue("priority", priority);
         task.SetAttributeValue("due", due.HasValue ? due.Value.ToString("s", System.Globalization.CultureInfo.InvariantCulture) : null);
         task.SetAttributeValue("notes", string.IsNullOrEmpty(notes) ? null : notes);
@@ -414,7 +451,12 @@ internal sealed class HomePage : Form
         else due.Checked = false;
         var notes = new TextBox { Text = task == null ? "" : (string)task.Attribute("notes") ?? "", Multiline = true,
             Height = 95, ScrollBars = ScrollBars.Vertical, MaxLength = 4000 };
+        var tab = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+        string[] ids = store.Tabs;
+        tab.Items.AddRange(ids.Select(store.TabName).ToArray());
+        tab.SelectedIndex = Math.Max(0, Array.IndexOf(ids, task == null ? tasks.CurrentTab : TaskStore.TabOf(task)));
         AddRow(form, "事件名称", title);
+        AddRow(form, "标签页", tab);
         AddRow(form, "优先级", priority);
         AddRow(form, "截止时间（可选）", due);
         AddRow(form, "备注（可选）", notes);
@@ -428,8 +470,8 @@ internal sealed class HomePage : Form
             TaskPanel.TryWrite(delegate
             {
                 DateTime? deadline = due.Checked ? due.Value : (DateTime?)null;
-                if (id == null) store.Add(title.Text.Trim(), (string)priority.SelectedItem, deadline, notes.Text);
-                else store.Edit(id, title.Text.Trim(), (string)priority.SelectedItem, deadline, notes.Text);
+                if (id == null) store.Add(title.Text.Trim(), (string)priority.SelectedItem, deadline, notes.Text, ids[tab.SelectedIndex]);
+                else store.Edit(id, title.Text.Trim(), (string)priority.SelectedItem, deadline, notes.Text, ids[tab.SelectedIndex]);
                 Navigate(0);
             });
         };
